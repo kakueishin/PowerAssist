@@ -35,6 +35,9 @@ enum { H_NONE, H_CLOSE, H_HOUR, H_MIN, H_SET, H_CANCEL, H_NOW, H_SLEEP, H_LOCK }
 /* ---------- 全局状态 ---------- */
 static int g_hour = 23, g_min = 30;
 static int g_hover = H_NONE;
+static int g_focus = 0;              /* 0=无, 1=小时, 2=分钟（键盘输入焦点） */
+static int g_caret = 0;              /* 光标闪烁 */
+static wchar_t g_edit[8] = L"";      /* 正在输入的数字串 */
 static wchar_t g_status[256] = L"未设置定时任务。";
 static ULONG_PTR g_gdip;
 
@@ -267,22 +270,33 @@ static void paint(HWND hwnd) {
         else    fill_round_glass(&g, x, y, w, h, 30, 0x62, false);
 
         ARGB ac = hv ? rgb(0xFF, 0xFF, 0xFF, 0xFF) : rgb(0xCC, 0x7A, 0x50, 0xD2);
+        bool editing = (g_focus == i + 1);
+        /* 编辑态：白色细框标识可输入 */
+        if (editing) {
+            stroke_round(&g, x + 3, y + 3, w - 6, h - 6, 30, rgb(0xFF, 0xFF, 0xFF, 0xFF), 1.5f);
+        }
         draw_text(&g, &fArrow, L"▲", x, y + 4, w, 16, ac);
         draw_text(&g, &fArrow, L"▼", x, y + h - 20, w, 16, ac);
         wchar_t num[8]; swprintf(num, 8, L"%02d", vals[i]);
         /* 数字按实测字高垂直居中（44px 大字含字框空隙，原方案偏上） */
         {
+            const wchar_t *show = editing && g_edit[0] ? g_edit : num;
             RectF lr(0, 0, 1000, 1000), nb;
             StringFormat nsf;
-            g.MeasureString(num, -1, &fNum, lr, &nsf, &nb);
+            g.MeasureString(show, -1, &fNum, lr, &nsf, &nb);
             float ny = y + (h - nb.Height) / 2.0f;
             StringFormat cs; cs.SetAlignment(StringAlignmentCenter);
             RectF rc(x, ny, w, nb.Height + 2);
             SolidBrush sh{Color(rgb(0x2E, 0x50, 0x60, 0xA0))};
             RectF rc2(x, ny + 2, w, nb.Height + 2);
-            g.DrawString(num, -1, &fNum, rc2, &cs, &sh);
-            SolidBrush nb2{Color(rgb(0xFF, 0x3A, 0x3F, 0x55))};
-            g.DrawString(num, -1, &fNum, rc, &cs, &nb2);
+            g.DrawString(show, -1, &fNum, rc2, &cs, &sh);
+            SolidBrush nb2{Color(editing ? rgb(0xFF, 0x3A, 0x3F, 0x55) : rgb(0xFF, 0x3A, 0x3F, 0x55))};
+            g.DrawString(show, -1, &fNum, rc, &cs, &nb2);
+            /* 编辑光标：闪烁竖线 */
+            if (editing && g_caret) {
+                Pen cp(Color(rgb(0xFF, 0x3A, 0x3F, 0x55)), 2.0f);
+                g.DrawLine(&cp, x + w / 2 + 8, ny + 4, x + w / 2 + 8, ny + nb.Height - 4);
+            }
         }
         draw_text(&g, &fSmall, caps[i], x, y + h + 4, w, 18, rgb(0xFF, 0x8A, 0x90, 0xA6));
     }
@@ -446,6 +460,21 @@ static void adjust_time(int x, int y) {
     }
 }
 
+/* 键盘直接输入：进入编辑态（清空串，光标闪烁） */
+static void begin_edit(int which) {
+    g_focus = which;
+    g_edit[0] = 0;
+    g_caret = 1;
+}
+static void commit_edit(void) {
+    if (!g_focus || !g_edit[0]) { g_focus = 0; return; }
+    int v = _wtoi(g_edit);
+    int max = (g_focus == 1) ? 23 : 59;
+    if (v > max) v = max;
+    if (g_focus == 1) g_hour = v; else g_min = v;
+    g_focus = 0; g_edit[0] = 0;
+}
+
 /* ---------- 窗口过程 ---------- */
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
@@ -463,10 +492,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_LBUTTONDOWN: {
         int x = LOWORD(lParam), y = HIWORD(lParam);
+        /* 焦点切换：点击非时间区则退出编辑 */
+        if (g_focus && !in_rect(x, y, &RC_HOUR) && !in_rect(x, y, &RC_MIN)) commit_edit();
+        SetFocus(hwnd);
         switch (hit_test(x, y)) {
         case H_CLOSE: DestroyWindow(hwnd); return 0;
-        case H_HOUR:
-        case H_MIN:   adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;
+        case H_HOUR:  begin_edit(1); adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;
+        case H_MIN:   begin_edit(2); adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_SET:   on_set(); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_CANCEL:
             run_shutdown("/a");
@@ -510,10 +542,45 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         POINT pt = { LOWORD(lParam), HIWORD(lParam) };
         ScreenToClient(hwnd, &pt);
         int d = GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1 : -1;
-        if (in_rect(pt.x, pt.y, &RC_HOUR))      g_hour = (g_hour + d + 24) % 24;
-        else if (in_rect(pt.x, pt.y, &RC_MIN))  g_min = (g_min + d + 60) % 60;
+        if (in_rect(pt.x, pt.y, &RC_HOUR))      { g_hour = (g_hour + d + 24) % 24; g_focus = 0; }
+        else if (in_rect(pt.x, pt.y, &RC_MIN))  { g_min = (g_min + d + 60) % 60; g_focus = 0; }
         else return 0;
         InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_TIMER:                       /* 光标闪烁 */
+        g_caret = !g_caret;
+        if (g_focus) InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_CHAR: {
+        if (!g_focus) return 0;
+        wchar_t c = (wchar_t)wParam;
+        if (c >= L'0' && c <= L'9') {
+            if (wcslen(g_edit) < 4) {
+                int n = (int)wcslen(g_edit);
+                g_edit[n] = c; g_edit[n + 1] = 0;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+        } else if (c == L'\r') {        /* Enter 确认 */
+            commit_edit();
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (c == 27) {           /* Esc 取消 */
+            g_focus = 0; g_edit[0] = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (c == L'\b') {        /* 退格 */
+            int n = (int)wcslen(g_edit);
+            if (n > 0) { g_edit[n - 1] = 0; InvalidateRect(hwnd, NULL, FALSE); }
+        }
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        if (g_focus && wParam == VK_TAB) {   /* Tab 切换时/分 */
+            int nxt = (g_focus == 1) ? 2 : 1;
+            commit_edit();
+            begin_edit(nxt);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         return 0;
     }
     case WM_DESTROY:
@@ -524,6 +591,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
+    /* 启动时关联当前时间：默认 = 现在 + 1 分钟 */
+    {
+        time_t now = time(NULL) + 60;
+        struct tm lt = *localtime(&now);
+        g_hour = lt.tm_hour; g_min = lt.tm_min;
+    }
     GdiplusStartupInput gsi;
     GdiplusStartup(&g_gdip, &gsi, NULL);
 
@@ -550,6 +623,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         DwmSetAttr_t fn = (DwmSetAttr_t)GetProcAddress(dwm, "DwmSetWindowAttribute");
         if (fn) { DWORD pref = 2 /* DWMWCP_ROUND */; fn(hwnd, 33, &pref, sizeof(pref)); }
     }
+    SetTimer(hwnd, 1, 530, NULL);   /* 光标闪烁计时器 */
 
     MSG m;
     while (GetMessage(&m, NULL, 0, 0)) {
