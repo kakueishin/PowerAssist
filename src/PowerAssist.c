@@ -463,16 +463,20 @@ static void adjust_time(int x, int y) {
 /* 键盘直接输入：进入编辑态（清空串，光标闪烁） */
 static void begin_edit(int which) {
     g_focus = which;
+    g_hover = (which == 1) ? H_HOUR : H_MIN;   /* 选中态跟随焦点 */
     g_edit[0] = 0;
     g_caret = 1;
 }
 static void commit_edit(void) {
-    if (!g_focus || !g_edit[0]) { g_focus = 0; return; }
-    int v = _wtoi(g_edit);
-    int max = (g_focus == 1) ? 23 : 59;
-    if (v > max) v = max;
-    if (g_focus == 1) g_hour = v; else g_min = v;
+    if (!g_focus) return;
+    if (g_edit[0]) {
+        int v = _wtoi(g_edit);
+        int max = (g_focus == 1) ? 23 : 59;
+        if (v > max) v = max;
+        if (g_focus == 1) g_hour = v; else g_min = v;
+    }
     g_focus = 0; g_edit[0] = 0;
+    g_hover = H_NONE;   /* 焦点退出，选中态归位 */
 }
 
 /* ---------- 窗口过程 ---------- */
@@ -591,9 +595,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
-    /* 启动时关联当前时间：默认 = 现在 + 1 分钟 */
+    /* 启动时关联当前时间：默认 = 当前电脑时间 */
     {
-        time_t now = time(NULL) + 60;
+        time_t now = time(NULL);   /* 默认显示当前电脑时间 */
         struct tm lt = *localtime(&now);
         g_hour = lt.tm_hour; g_min = lt.tm_min;
     }
