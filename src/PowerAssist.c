@@ -21,6 +21,7 @@ using namespace Gdiplus;   /* MinGW 下 gdiplus.h 为 C++ 头，本文件按 .c 
 #define WIN_H 600
 
 static const RECT RC_CLOSE = {356, 16, 384, 44};
+static const RECT RC_LANG  = {318, 16, 346, 44};   /* 语言切换按钮（关闭按钮左侧） */
 static const RECT RC_HOUR  = {58, 110, 174, 226};
 static const RECT RC_MIN   = {226, 110, 342, 226};
 static const RECT RC_SET   = {48, 262, 352, 314};
@@ -30,15 +31,17 @@ static const RECT RC_SLEEP = {48, 460, 194, 506};
 static const RECT RC_LOCK  = {206, 460, 352, 506};
 
 /* 命中区编号 */
-enum { H_NONE, H_CLOSE, H_HOUR, H_MIN, H_SET, H_CANCEL, H_NOW, H_SLEEP, H_LOCK };
+enum { H_NONE, H_CLOSE, H_LANG, H_HOUR, H_MIN, H_SET, H_CANCEL, H_NOW, H_SLEEP, H_LOCK };
 
 /* ---------- 全局状态 ---------- */
 static int g_hour = 23, g_min = 30;
+static int g_lang = 0;                 /* 界面语言：0=中文 1=English */
+static const wchar_t* T(const wchar_t* zh, const wchar_t* en) { return g_lang ? en : zh; }
 static int g_hover = H_NONE;
 static int g_focus = 0;              /* 0=无, 1=小时, 2=分钟（键盘输入焦点） */
 static int g_caret = 0;              /* 光标闪烁 */
 static wchar_t g_edit[8] = L"";      /* 正在输入的数字串 */
-static wchar_t g_status[256] = L"No schedule set.";
+static wchar_t g_status[256] = L"";
 static ULONG_PTR g_gdip;
 
 /* ---------- 小工具 ---------- */
@@ -181,7 +184,9 @@ static void on_set(void) {
     snprintf(args, sizeof(args), "/s /t %ld /c \"Scheduled shutdown at %02d:%02d\"", secs, g_hour, g_min);
     run_shutdown(args);
 
-    swprintf(g_status, 256, L"Scheduled: %02d:%02d (in %ldh %ldm). Cancel anytime.",
+    swprintf(g_status, 256,
+             g_lang ? L"Scheduled: %02d:%02d (in %ldh %ldm). Cancel anytime."
+                    : L"已设置：%02d:%02d 关机（%ld小时%ld分后），可随时取消。",
              g_hour, g_min, secs / 3600, (secs % 3600) / 60);
 }
 
@@ -243,8 +248,18 @@ static void paint(HWND hwnd) {
     Font fStatus(&fam, 12, FontStyleRegular, UnitPixel);
 
     /* 标题 */
-    draw_text(&g, &fTitle, L"Power Assist", 0, 18, W, 30, rgb(0xFF, 0x3A, 0x3F, 0x55));
-    draw_text(&g, &fSub, L"Pick a time to auto shut down (rolls to tomorrow)", 0, 52, W, 20, rgb(0xFF, 0x8A, 0x90, 0xA6));
+    draw_text(&g, &fTitle, T(L"电源辅助", L"Power Assist"), 0, 18, W, 30, rgb(0xFF, 0x3A, 0x3F, 0x55));
+    draw_text(&g, &fSub, T(L"选择时间，到点自动关机（已过时间顺延到明天）", L"Pick a time to auto shut down (rolls to tomorrow)"), 0, 52, W, 20, rgb(0xFF, 0x8A, 0x90, 0xA6));
+
+    /* 语言切换按钮（关闭按钮左侧）：中 ⇄ EN */
+    {
+        bool hv = g_hover == H_LANG;
+        shadow_round(&g, RC_LANG.left, RC_LANG.top, 28, 28, 14);
+        if (hv) fill_round_active(&g, (float)RC_LANG.left, (float)RC_LANG.top, 28, 28, 14);
+        else    fill_round_glass(&g, (float)RC_LANG.left, (float)RC_LANG.top, 28, 28, 14, 0x66, false);
+        draw_text(&g, &fSmall, g_lang ? L"中" : L"EN", (float)RC_LANG.left, (float)RC_LANG.top, 28, 28,
+                  hv ? rgb(0xFF, 0xFF, 0xFF, 0xFF) : rgb(0xCC, 0x7A, 0x50, 0xD2));
+    }
 
     /* 关闭按钮（毛玻璃小圆） */
     {
@@ -259,6 +274,7 @@ static void paint(HWND hwnd) {
     /* 时间胶囊（时 / 分） */
     const RECT *pills[2] = { &RC_HOUR, &RC_MIN };
     const wchar_t *caps[2] = { L"Hour", L"Min" };
+    const wchar_t *capsZh[2] = { L"小时", L"分钟" };
     int vals[2] = { g_hour, g_min };
     int hov[2] = { H_HOUR, H_MIN };
     for (int i = 0; i < 2; i++) {
@@ -299,7 +315,7 @@ static void paint(HWND hwnd) {
                 g.DrawLine(&cp, lx, ny + nb.Height + 3, lx + nb.Width, ny + nb.Height + 3);
             }
         }
-        draw_text(&g, &fSmall, caps[i], x, y + h + 4, w, 18, rgb(0xFF, 0x8A, 0x90, 0xA6));
+        draw_text(&g, &fSmall, g_lang ? caps[i] : capsZh[i], x, y + h + 4, w, 18, rgb(0xFF, 0x8A, 0x90, 0xA6));
     }
     draw_text(&g, &fNum, L":", 174, 110, 52, 116, rgb(0xFF, 0x6A, 0x72, 0x8C));
 
@@ -316,7 +332,8 @@ static void paint(HWND hwnd) {
         {
             RectF lr(0, 0, 1000, 1000), bb;
             StringFormat sf;
-            g.MeasureString(L"Set Time", -1, &fBtn, lr, &sf, &bb);
+            const wchar_t *setTxt = T(L"确认设定", L"Confirm");
+            g.MeasureString(setTxt, -1, &fBtn, lr, &sf, &bb);
             float gx = bx + (304.0f - (20.0f + 8.0f + bb.Width)) / 2.0f;
             SolidBrush ib{Color(tc)};
             PointF tri[3] = { PointF(gx + 3, by + 19), PointF(gx + 16, by + 26), PointF(gx + 3, by + 33) };
@@ -326,16 +343,16 @@ static void paint(HWND hwnd) {
             if (hv) {
                 SolidBrush sh{Color(rgb(0x50, 0x3C, 0x70, 0xD8))};
                 RectF trc2(trc.X, trc.Y + 1, trc.Width, trc.Height);
-                g.DrawString(L"Set Time", -1, &fBtn, trc2, &tsf, &sh);
+                g.DrawString(setTxt, -1, &fBtn, trc2, &tsf, &sh);
             }
             SolidBrush tb{Color(tc)};
-            g.DrawString(L"Set Time", -1, &fBtn, trc, &tsf, &tb);
+            g.DrawString(setTxt, -1, &fBtn, trc, &tsf, &tb);
         }
     }
     /* 次按钮：毛玻璃；取消/设定 常态半透明紫字，悬停白字 */
-    struct { const RECT *r; int id; const wchar_t *t; ARGB c; bool purpleRule; } subs[2] = {
-        { &RC_CANCEL, H_CANCEL, L"Cancel", 0, true },
-        { &RC_NOW,    H_NOW,    L"Shut Down",    rgb(0xFF, 0xE8, 0x11, 0x23), false },
+    struct { const RECT *r; int id; const wchar_t *t; const wchar_t *en; ARGB c; bool purpleRule; } subs[2] = {
+        { &RC_CANCEL, H_CANCEL, L"取消设定", L"Cancel", 0, true },
+        { &RC_NOW,    H_NOW,    L"立即关机", L"Shut Down",    rgb(0xFF, 0xE8, 0x11, 0x23), false },
     };
     for (int i = 0; i < 2; i++) {
         float x = (float)subs[i].r->left, y = (float)subs[i].r->top;
@@ -346,9 +363,10 @@ static void paint(HWND hwnd) {
         ARGB tc = hv ? rgb(0xFF, 0xFF, 0xFF, 0xFF)
                      : (subs[i].purpleRule ? rgb(0xCC, 0x7A, 0x50, 0xD2) : subs[i].c);
         /* 图标+文字整体居中：按组宽(图标20+间距8+文字宽)计算起点 */
+        const wchar_t *txt = g_lang ? subs[i].en : subs[i].t;
         RectF lr(0, 0, 304, 52), bb2;
         StringFormat msf;
-        g.MeasureString(subs[i].t, -1, &fBtn, lr, &msf, &bb2);
+        g.MeasureString(txt, -1, &fBtn, lr, &msf, &bb2);
         float gx = x + (304.0f - (20.0f + 8.0f + bb2.Width)) / 2.0f;
         float tx = gx + 28.0f;
         float ty = y + (52.0f - bb2.Height) / 2.0f;
@@ -357,10 +375,10 @@ static void paint(HWND hwnd) {
         if (hv) {
             SolidBrush sh{Color(rgb(0x50, 0x3C, 0x70, 0xD8))};
             RectF trc2(tx, ty + 1, bb2.Width + 4, bb2.Height + 2);
-            g.DrawString(subs[i].t, -1, &fBtn, trc2, &tsf, &sh);
+            g.DrawString(txt, -1, &fBtn, trc2, &tsf, &sh);
         }
         SolidBrush tb{Color(tc)};
-        g.DrawString(subs[i].t, -1, &fBtn, trc, &tsf, &tb);
+        g.DrawString(txt, -1, &fBtn, trc, &tsf, &tb);
 
         float cx = gx + 10.0f, cy = y + 26.0f;
         if (subs[i].id == H_CANCEL) {
@@ -380,12 +398,13 @@ static void paint(HWND hwnd) {
     /* 睡眠 / 锁定：与上方按钮同一规则（常态紫、悬停白+深底），💤/🔒 用 emoji 字体 */
     FontFamily famEmoji(L"Segoe UI Emoji");
     Font fIcon(&famEmoji, 14, FontStyleRegular, UnitPixel);
-    struct { const RECT *r; int id; const wchar_t *t; const wchar_t *icon; } acts[2] = {
-        { &RC_SLEEP, H_SLEEP, L"Sleep", L"\U0001F4A4" },   /* 💤 */
-        { &RC_LOCK,  H_LOCK,  L"Lock", L"\U0001F512" },   /* 🔒 */
+    struct { const RECT *r; int id; const wchar_t *zh; const wchar_t *en; const wchar_t *icon; } acts[2] = {
+        { &RC_SLEEP, H_SLEEP, L"睡眠", L"Sleep", L"\U0001F4A4" },   /* 💤 */
+        { &RC_LOCK,  H_LOCK,  L"锁定", L"Lock", L"\U0001F512" },   /* 🔒 */
     };
     for (int i = 0; i < 2; i++) {
         float x = (float)acts[i].r->left, y = (float)acts[i].r->top;
+        const wchar_t *atxt = g_lang ? acts[i].en : acts[i].zh;
         bool hv = g_hover == acts[i].id;
         shadow_round(&g, x, y, 146, 46, 23);
         if (hv) fill_round_active(&g, x, y, 146, 46, 23);
@@ -393,7 +412,7 @@ static void paint(HWND hwnd) {
         ARGB tc = hv ? rgb(0xFF, 0xFF, 0xFF, 0xFF) : rgb(0xCC, 0x7A, 0x50, 0xD2);
         RectF lr(0, 0, 146, 46), bb2;
         StringFormat msf;
-        g.MeasureString(acts[i].t, -1, &fBtn, lr, &msf, &bb2);
+        g.MeasureString(atxt, -1, &fBtn, lr, &msf, &bb2);
         SolidBrush ib{Color(tc)};
         StringFormat isf;
         isf.SetAlignment(StringAlignmentCenter);
@@ -407,9 +426,9 @@ static void paint(HWND hwnd) {
             if (hv) {
                 SolidBrush sh{Color(rgb(0x50, 0x3C, 0x70, 0xD8))};
                 RectF trc2(trc.X, trc.Y + 1, trc.Width, trc.Height);
-                g.DrawString(acts[i].t, -1, &fBtn, trc2, &tsf, &sh);
+                g.DrawString(atxt, -1, &fBtn, trc2, &tsf, &sh);
             }
-            g.DrawString(acts[i].t, -1, &fBtn, trc, &tsf, &ib);
+            g.DrawString(atxt, -1, &fBtn, trc, &tsf, &ib);
             RectF ir(gx, y + 12, 22, 22);
             g.DrawString(acts[i].icon, -1, &fIcon, ir, &isf, &ib);
         } else {
@@ -420,16 +439,17 @@ static void paint(HWND hwnd) {
             if (hv) {
                 SolidBrush sh{Color(rgb(0x50, 0x3C, 0x70, 0xD8))};
                 RectF trc2(trc.X, trc.Y + 1, trc.Width, trc.Height);
-                g.DrawString(acts[i].t, -1, &fBtn, trc2, &tsf, &sh);
+                g.DrawString(atxt, -1, &fBtn, trc2, &tsf, &sh);
             }
-            g.DrawString(acts[i].t, -1, &fBtn, trc, &tsf, &ib);
+            g.DrawString(atxt, -1, &fBtn, trc, &tsf, &ib);
             RectF ir(gx, y + 12, 22, 22);
             g.DrawString(acts[i].icon, -1, &fIcon, ir, &isf, &ib);
         }
     }
 
     /* 状态栏 */
-    draw_text(&g, &fStatus, g_status, 16, 520, W - 32, 60, rgb(0xFF, 0x8A, 0x90, 0xA6));
+    const wchar_t *st = g_status[0] ? g_status : T(L"未设置定时任务。", L"No schedule set.");
+    draw_text(&g, &fStatus, st, 16, 520, W - 32, 60, rgb(0xFF, 0x8A, 0x90, 0xA6));
 
     BitBlt(hdc, 0, 0, W, H, mem, 0, 0, SRCCOPY);
     SelectObject(mem, old);
@@ -441,6 +461,7 @@ static void paint(HWND hwnd) {
 /* ---------- 命中测试 ---------- */
 static int hit_test(int x, int y) {
     if (in_rect(x, y, &RC_CLOSE)) return H_CLOSE;
+    if (in_rect(x, y, &RC_LANG)) return H_LANG;
     if (in_rect(x, y, &RC_HOUR)) return H_HOUR;
     if (in_rect(x, y, &RC_MIN)) return H_MIN;
     if (in_rect(x, y, &RC_SET)) return H_SET;
@@ -505,24 +526,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         SetFocus(hwnd);
         switch (hit_test(x, y)) {
         case H_CLOSE: DestroyWindow(hwnd); return 0;
+        case H_LANG:  g_lang = !g_lang; InvalidateRect(hwnd, NULL, FALSE); return 0;   /* 中 ⇄ EN */
         case H_HOUR:
         case H_MIN:   adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;   /* 单击仅 ±1，不进输入态 */
         case H_SET:   on_set(); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_CANCEL:
             run_shutdown("/a");
-            wcscpy_s(g_status, 256, L"Cancel sent. No effect if nothing was scheduled.");
+            wcscpy_s(g_status, 256, g_lang ? L"Cancel sent. No effect if nothing was scheduled."
+                                           : L"已发送取消指令。若原本没有定时任务则无效果。");
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         case H_NOW:
-            if (MessageBoxW(hwnd, L"Shut down in 5 seconds?", L"Shut Down",
+            if (MessageBoxW(hwnd, T(L"5 秒后立即关机，确定？", L"Shut down in 5 seconds?"),
+                            T(L"立即关机", L"Shut Down"),
                             MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES) {
                 run_shutdown("/s /t 5 /c \"Shutdown in 5 seconds\"");
-                wcscpy_s(g_status, 256, L"Shutting down in 5s. Click Cancel to abort.");
+                wcscpy_s(g_status, 256, g_lang ? L"Shutting down in 5s. Click Cancel to abort."
+                                               : L"5 秒后关机。取消请点「取消设定」。");
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
         case H_SLEEP:
-            wcscpy_s(g_status, 256, L"Going to sleep...");
+            wcscpy_s(g_status, 256, g_lang ? L"Going to sleep..." : L"正在进入睡眠…");
             InvalidateRect(hwnd, NULL, FALSE);
             on_sleep();
             return 0;

@@ -17,7 +17,7 @@ A lightweight **Windows desktop power-management utility**: scheduled shutdown, 
 
 1. Run `Power Assist.exe` (no install, no admin rights). The current system time is shown by default.
 2. Click the **upper / lower half** of a time capsule to adjust hours / minutes (mouse wheel works too). **Double-click a number** to enter edit mode and type digits directly (Tab switches hour/minute, Enter confirms, Esc cancels).
-3. Click **▶ Set Time** — the status bar shows the countdown ("shuts down in Xh Ym").
+3. Click **▶ Confirm** — the status bar shows the countdown ("shuts down in Xh Ym").
 4. Click **Cancel** to abort; **Shut Down Now** asks for confirmation.
 5. Drag the top area to move the window; click ✕ to close.
 
