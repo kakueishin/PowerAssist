@@ -38,7 +38,7 @@ static int g_hover = H_NONE;
 static int g_focus = 0;              /* 0=无, 1=小时, 2=分钟（键盘输入焦点） */
 static int g_caret = 0;              /* 光标闪烁 */
 static wchar_t g_edit[8] = L"";      /* 正在输入的数字串 */
-static wchar_t g_status[256] = L"未设置定时任务。";
+static wchar_t g_status[256] = L"No schedule set.";
 static ULONG_PTR g_gdip;
 
 /* ---------- 小工具 ---------- */
@@ -181,7 +181,7 @@ static void on_set(void) {
     snprintf(args, sizeof(args), "/s /t %ld /c \"Scheduled shutdown at %02d:%02d\"", secs, g_hour, g_min);
     run_shutdown(args);
 
-    swprintf(g_status, 256, L"已设置：%02d:%02d 关机（%ld小时%ld分后），可随时取消。",
+    swprintf(g_status, 256, L"Scheduled: %02d:%02d (in %ldh %ldm). Cancel anytime.",
              g_hour, g_min, secs / 3600, (secs % 3600) / 60);
 }
 
@@ -243,8 +243,8 @@ static void paint(HWND hwnd) {
     Font fStatus(&fam, 12, FontStyleRegular, UnitPixel);
 
     /* 标题 */
-    draw_text(&g, &fTitle, L"电源辅助", 0, 18, W, 30, rgb(0xFF, 0x3A, 0x3F, 0x55));
-    draw_text(&g, &fSub, L"选择时间，到点自动关机（已过时间顺延到明天）", 0, 52, W, 20, rgb(0xFF, 0x8A, 0x90, 0xA6));
+    draw_text(&g, &fTitle, L"Power Assist", 0, 18, W, 30, rgb(0xFF, 0x3A, 0x3F, 0x55));
+    draw_text(&g, &fSub, L"Pick a time to auto shut down (rolls to tomorrow)", 0, 52, W, 20, rgb(0xFF, 0x8A, 0x90, 0xA6));
 
     /* 关闭按钮（毛玻璃小圆） */
     {
@@ -258,7 +258,7 @@ static void paint(HWND hwnd) {
 
     /* 时间胶囊（时 / 分） */
     const RECT *pills[2] = { &RC_HOUR, &RC_MIN };
-    const wchar_t *caps[2] = { L"小时", L"分钟" };
+    const wchar_t *caps[2] = { L"Hour", L"Min" };
     int vals[2] = { g_hour, g_min };
     int hov[2] = { H_HOUR, H_MIN };
     for (int i = 0; i < 2; i++) {
@@ -316,7 +316,7 @@ static void paint(HWND hwnd) {
         {
             RectF lr(0, 0, 1000, 1000), bb;
             StringFormat sf;
-            g.MeasureString(L"设定时间", -1, &fBtn, lr, &sf, &bb);
+            g.MeasureString(L"Set Time", -1, &fBtn, lr, &sf, &bb);
             float gx = bx + (304.0f - (20.0f + 8.0f + bb.Width)) / 2.0f;
             SolidBrush ib{Color(tc)};
             PointF tri[3] = { PointF(gx + 3, by + 19), PointF(gx + 16, by + 26), PointF(gx + 3, by + 33) };
@@ -326,16 +326,16 @@ static void paint(HWND hwnd) {
             if (hv) {
                 SolidBrush sh{Color(rgb(0x50, 0x3C, 0x70, 0xD8))};
                 RectF trc2(trc.X, trc.Y + 1, trc.Width, trc.Height);
-                g.DrawString(L"设定时间", -1, &fBtn, trc2, &tsf, &sh);
+                g.DrawString(L"Set Time", -1, &fBtn, trc2, &tsf, &sh);
             }
             SolidBrush tb{Color(tc)};
-            g.DrawString(L"设定时间", -1, &fBtn, trc, &tsf, &tb);
+            g.DrawString(L"Set Time", -1, &fBtn, trc, &tsf, &tb);
         }
     }
     /* 次按钮：毛玻璃；取消/设定 常态半透明紫字，悬停白字 */
     struct { const RECT *r; int id; const wchar_t *t; ARGB c; bool purpleRule; } subs[2] = {
-        { &RC_CANCEL, H_CANCEL, L"取消设定", 0, true },
-        { &RC_NOW,    H_NOW,    L"立即关机",    rgb(0xFF, 0xE8, 0x11, 0x23), false },
+        { &RC_CANCEL, H_CANCEL, L"Cancel", 0, true },
+        { &RC_NOW,    H_NOW,    L"Shut Down",    rgb(0xFF, 0xE8, 0x11, 0x23), false },
     };
     for (int i = 0; i < 2; i++) {
         float x = (float)subs[i].r->left, y = (float)subs[i].r->top;
@@ -381,8 +381,8 @@ static void paint(HWND hwnd) {
     FontFamily famEmoji(L"Segoe UI Emoji");
     Font fIcon(&famEmoji, 14, FontStyleRegular, UnitPixel);
     struct { const RECT *r; int id; const wchar_t *t; const wchar_t *icon; } acts[2] = {
-        { &RC_SLEEP, H_SLEEP, L"睡眠", L"\U0001F4A4" },   /* 💤 */
-        { &RC_LOCK,  H_LOCK,  L"锁定", L"\U0001F512" },   /* 🔒 */
+        { &RC_SLEEP, H_SLEEP, L"Sleep", L"\U0001F4A4" },   /* 💤 */
+        { &RC_LOCK,  H_LOCK,  L"Lock", L"\U0001F512" },   /* 🔒 */
     };
     for (int i = 0; i < 2; i++) {
         float x = (float)acts[i].r->left, y = (float)acts[i].r->top;
@@ -510,19 +510,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case H_SET:   on_set(); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_CANCEL:
             run_shutdown("/a");
-            wcscpy_s(g_status, 256, L"已发送取消指令。若原本没有定时任务则无效果。");
+            wcscpy_s(g_status, 256, L"Cancel sent. No effect if nothing was scheduled.");
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         case H_NOW:
-            if (MessageBoxW(hwnd, L"5 秒后立即关机，确定？", L"立即关机",
+            if (MessageBoxW(hwnd, L"Shut down in 5 seconds?", L"Shut Down",
                             MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES) {
                 run_shutdown("/s /t 5 /c \"Shutdown in 5 seconds\"");
-                wcscpy_s(g_status, 256, L"5 秒后关机。取消请点「取消设定」。");
+                wcscpy_s(g_status, 256, L"Shutting down in 5s. Click Cancel to abort.");
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
         case H_SLEEP:
-            wcscpy_s(g_status, 256, L"正在进入睡眠…");
+            wcscpy_s(g_status, 256, L"Going to sleep...");
             InvalidateRect(hwnd, NULL, FALSE);
             on_sleep();
             return 0;
