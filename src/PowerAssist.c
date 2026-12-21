@@ -35,6 +35,7 @@ enum { H_NONE, H_CLOSE, H_LANG, H_HOUR, H_MIN, H_SET, H_CANCEL, H_NOW, H_SLEEP, 
 
 /* ---------- 全局状态 ---------- */
 static int g_hour = 23, g_min = 30;
+static int g_custom = 0;             /* 是否已手动设定时间：0=跟随系统时间 1=锁定设定值 */
 static int g_lang = 0;                 /* 界面语言：0=中文 1=English */
 static const wchar_t* T(const wchar_t* zh, const wchar_t* en) { return g_lang ? en : zh; }
 static int g_hover = H_NONE;
@@ -473,6 +474,7 @@ static int hit_test(int x, int y) {
 }
 
 static void adjust_time(int x, int y) {
+    g_custom = 1;   /* 用户开始调整，锁定为设定值 */
     if (in_rect(x, y, &RC_HOUR)) {
         int mid = (RC_HOUR.top + RC_HOUR.bottom) / 2;
         g_hour = (g_hour + (y < mid ? 25 : 23)) % 24;   /* 上半 +1，下半 -1 */
@@ -484,6 +486,7 @@ static void adjust_time(int x, int y) {
 
 /* 键盘直接输入：进入编辑态（清空串，光标闪烁） */
 static void begin_edit(int which) {
+    g_custom = 1;   /* 进入输入态，锁定为设定值 */
     g_focus = which;
     g_hover = (which == 1) ? H_HOUR : H_MIN;   /* 选中态跟随焦点 */
     g_edit[0] = 0;
@@ -578,8 +581,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         POINT pt = { LOWORD(lParam), HIWORD(lParam) };
         ScreenToClient(hwnd, &pt);
         int d = GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1 : -1;
-        if (in_rect(pt.x, pt.y, &RC_HOUR))      { g_hour = (g_hour + d + 24) % 24; g_focus = 0; }
-        else if (in_rect(pt.x, pt.y, &RC_MIN))  { g_min = (g_min + d + 60) % 60; g_focus = 0; }
+        if (in_rect(pt.x, pt.y, &RC_HOUR))      { g_hour = (g_hour + d + 24) % 24; g_focus = 0; g_custom = 1; }
+        else if (in_rect(pt.x, pt.y, &RC_MIN))  { g_min = (g_min + d + 60) % 60; g_focus = 0; g_custom = 1; }
         else return 0;
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
@@ -593,10 +596,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
-    case WM_TIMER:                       /* 光标闪烁 */
+    case WM_TIMER: {
         g_caret = !g_caret;
+        /* 未手动设定时，实时同步系统时间 */
+        if (!g_custom) {
+            time_t now = time(NULL);
+            struct tm lt = *localtime(&now);
+            g_hour = lt.tm_hour; g_min = lt.tm_min;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
         if (g_focus) InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+    }
     case WM_CHAR: {
         if (!g_focus) return 0;
         wchar_t c = (wchar_t)wParam;
