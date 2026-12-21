@@ -496,8 +496,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_LBUTTONDOWN: {
         int x = LOWORD(lParam), y = HIWORD(lParam);
-        /* 焦点切换：点击非时间区则退出编辑 */
-        if (g_focus && !in_rect(x, y, &RC_HOUR) && !in_rect(x, y, &RC_MIN)) commit_edit();
+        /* 焦点切换：点击非时间区则退出编辑，并把选中态转移到点击部位 */
+        if (g_focus && !in_rect(x, y, &RC_HOUR) && !in_rect(x, y, &RC_MIN)) {
+            commit_edit();
+            g_hover = hit_test(x, y);
+        }
         SetFocus(hwnd);
         switch (hit_test(x, y)) {
         case H_CLOSE: DestroyWindow(hwnd); return 0;
@@ -529,6 +532,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_MOUSEMOVE: {
+        if (g_focus) return 0;          /* 编辑态冻结选中，不随鼠标移动 */
         int x = LOWORD(lParam), y = HIWORD(lParam);
         int h = hit_test(x, y);
         if (h != g_hover) {
@@ -540,6 +544,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (g_focus) return 0;          /* 编辑态保持选中，不因离开取消 */
         if (g_hover != H_NONE) { g_hover = H_NONE; InvalidateRect(hwnd, NULL, FALSE); }
         return 0;
     case WM_MOUSEWHEEL: {
