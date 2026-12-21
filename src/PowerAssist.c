@@ -292,10 +292,11 @@ static void paint(HWND hwnd) {
             g.DrawString(show, -1, &fNum, rc2, &cs, &sh);
             SolidBrush nb2{Color(editing ? rgb(0xFF, 0x3A, 0x3F, 0x55) : rgb(0xFF, 0x3A, 0x3F, 0x55))};
             g.DrawString(show, -1, &fNum, rc, &cs, &nb2);
-            /* 编辑光标：闪烁竖线 */
+            /* 编辑光标：数字下方的下划线（闪烁） */
             if (editing && g_caret) {
                 Pen cp(Color(rgb(0xFF, 0x3A, 0x3F, 0x55)), 2.0f);
-                g.DrawLine(&cp, x + w / 2 + 8, ny + 4, x + w / 2 + 8, ny + nb.Height - 4);
+                float lx = x + (w - nb.Width) / 2.0f;
+                g.DrawLine(&cp, lx, ny + nb.Height + 3, lx + nb.Width, ny + nb.Height + 3);
             }
         }
         draw_text(&g, &fSmall, caps[i], x, y + h + 4, w, 18, rgb(0xFF, 0x8A, 0x90, 0xA6));
