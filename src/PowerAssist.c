@@ -505,8 +505,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         SetFocus(hwnd);
         switch (hit_test(x, y)) {
         case H_CLOSE: DestroyWindow(hwnd); return 0;
-        case H_HOUR:  begin_edit(1); adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;
-        case H_MIN:   begin_edit(2); adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;
+        case H_HOUR:
+        case H_MIN:   adjust_time(x, y); InvalidateRect(hwnd, NULL, FALSE); return 0;   /* 单击仅 ±1，不进输入态 */
         case H_SET:   on_set(); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_CANCEL:
             run_shutdown("/a");
@@ -554,6 +554,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         int d = GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1 : -1;
         if (in_rect(pt.x, pt.y, &RC_HOUR))      { g_hour = (g_hour + d + 24) % 24; g_focus = 0; }
         else if (in_rect(pt.x, pt.y, &RC_MIN))  { g_min = (g_min + d + 60) % 60; g_focus = 0; }
+        else return 0;
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK: {
+        /* 双击数字部分才进入输入态 */
+        int x = LOWORD(lParam), y = HIWORD(lParam);
+        if (in_rect(x, y, &RC_HOUR))      begin_edit(1);
+        else if (in_rect(x, y, &RC_MIN))  begin_edit(2);
         else return 0;
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
@@ -611,6 +620,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     GdiplusStartup(&g_gdip, &gsi, NULL);
 
     WNDCLASSEXW wc = { sizeof(wc) };
+    wc.style         = CS_DBLCLKS;   /* 必须：否则收不到 WM_LBUTTONDBLCLK */
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
     wc.lpszClassName = L"TimedShutdownGUIv2";
