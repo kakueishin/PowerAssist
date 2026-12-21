@@ -513,6 +513,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         POINT pt = { LOWORD(lParam), HIWORD(lParam) };
         ScreenToClient(hwnd, &pt);
         if (in_rect(pt.x, pt.y, &RC_CLOSE)) return HTCLIENT;
+        if (in_rect(pt.x, pt.y, &RC_LANG)) return HTCLIENT;   /* 语言按钮不进入拖动区 */
         if (pt.y < 100) return HTCAPTION;   /* 顶部可拖动 */
         return HTCLIENT;
     }
