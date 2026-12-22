@@ -36,6 +36,8 @@ enum { H_NONE, H_CLOSE, H_LANG, H_HOUR, H_MIN, H_SET, H_CANCEL, H_NOW, H_SLEEP, 
 /* ---------- 全局状态 ---------- */
 static int g_hour = 23, g_min = 30;
 static int g_custom = 0;             /* 是否已手动设定时间：0=跟随系统时间 1=锁定设定值 */
+static int g_scheduled = 0;          /* 是否已设定关机任务 */
+static time_t g_target = 0;          /* 目标关机时间戳 */
 static int g_lang = 0;                 /* 界面语言：0=中文 1=English */
 static const wchar_t* T(const wchar_t* zh, const wchar_t* en) { return g_lang ? en : zh; }
 static int g_hover = H_NONE;
@@ -160,6 +162,35 @@ static void draw_text(Graphics *g, Font *f, const wchar_t *s, float x, float y, 
     g->DrawString(s, -1, f, rc, &sf, &b);
 }
 
+/* 持久化：把目标关机时间写到 exe 同目录 schedule.dat，启动时读取恢复 */
+static void schedule_path(wchar_t *out) {
+    GetModuleFileNameW(NULL, out, MAX_PATH);
+    wchar_t *p = wcsrchr(out, L'\\'); if (p) *p = 0;
+    wcscat_s(out, MAX_PATH, L"\\schedule.dat");
+}
+static void save_schedule(void) {
+    wchar_t path[MAX_PATH]; schedule_path(path);
+    FILE *f = _wfopen(path, L"wb");
+    if (f) { fwrite(&g_target, sizeof(g_target), 1, f); fclose(f); }
+}
+static void clear_schedule_file(void) {
+    wchar_t path[MAX_PATH]; schedule_path(path);
+    DeleteFileW(path);
+}
+static void load_schedule(void) {
+    wchar_t path[MAX_PATH]; schedule_path(path);
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return;
+    time_t t = 0;
+    if (fread(&t, sizeof(t), 1, f) == 1 && t > time(NULL)) {
+        g_target = t; g_scheduled = 1; g_custom = 1;
+        struct tm lt = *localtime(&t);
+        g_hour = lt.tm_hour; g_min = lt.tm_min;
+    }
+    fclose(f);
+    if (!g_scheduled) DeleteFileW(path);   /* 过期则清除 */
+}
+
 /* ---------- 业务逻辑（与 v1 相同） ---------- */
 static void run_shutdown(const char *args) {
     char cmdline[256];
@@ -184,6 +215,11 @@ static void on_set(void) {
     char args[128];
     snprintf(args, sizeof(args), "/s /t %ld /c \"Scheduled shutdown at %02d:%02d\"", secs, g_hour, g_min);
     run_shutdown(args);
+
+    /* 持久化：记录目标时间，界面进入倒计时态 */
+    g_target = target;
+    g_scheduled = 1;
+    save_schedule();
 
     swprintf(g_status, 256,
              g_lang ? L"Scheduled: %02d:%02d (in %ldh %ldm). Cancel anytime."
@@ -307,7 +343,7 @@ static void paint(HWND hwnd) {
             SolidBrush sh{Color(rgb(0x2E, 0x50, 0x60, 0xA0))};
             RectF rc2(x, ny + 2, w, nb.Height + 2);
             g.DrawString(show, -1, &fNum, rc2, &cs, &sh);
-            SolidBrush nb2{Color(editing ? rgb(0xFF, 0x3A, 0x3F, 0x55) : rgb(0xFF, 0x3A, 0x3F, 0x55))};
+            SolidBrush nb2{Color(g_scheduled ? rgb(0xFF, 0xE8, 0x11, 0x23) : rgb(0xFF, 0x3A, 0x3F, 0x55))};
             g.DrawString(show, -1, &fNum, rc, &cs, &nb2);
             /* 编辑光标：数字下方的下划线（闪烁） */
             if (editing && g_caret) {
@@ -536,6 +572,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case H_SET:   on_set(); InvalidateRect(hwnd, NULL, FALSE); return 0;
         case H_CANCEL:
             run_shutdown("/a");
+            g_scheduled = 0; g_custom = 0;   /* 取消后恢复系统时间显示 */
+            clear_schedule_file();
             wcscpy_s(g_status, 256, g_lang ? L"Cancel sent. No effect if nothing was scheduled."
                                            : L"已发送取消指令。若原本没有定时任务则无效果。");
             InvalidateRect(hwnd, NULL, FALSE);
@@ -606,6 +644,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd, NULL, FALSE);
         }
         if (g_focus) InvalidateRect(hwnd, NULL, FALSE);
+        /* 已设定关机：状态栏实时倒计时 */
+        if (g_scheduled) {
+            long rem = (long)difftime(g_target, time(NULL));
+            if (rem < 0) rem = 0;
+            long h = rem / 3600, m = (rem % 3600) / 60, s = rem % 60;
+            swprintf(g_status, 256,
+                     g_lang ? L"Shutting down in %ldh %ldm %lds"
+                            : L"距离关机还有 %ld小时%ld分%ld秒", h, m, s);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     }
     case WM_CHAR: {
@@ -653,6 +701,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         struct tm lt = *localtime(&now);
         g_hour = lt.tm_hour; g_min = lt.tm_min;
     }
+    load_schedule();   /* 启动时恢复已设定的关机任务（若有） */
     GdiplusStartupInput gsi;
     GdiplusStartup(&g_gdip, &gsi, NULL);
 

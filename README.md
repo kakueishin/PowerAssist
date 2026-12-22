@@ -22,6 +22,8 @@ A lightweight **Windows desktop power-management utility**: scheduled shutdown, 
 5. Drag the top area to move the window; click ✕ to close.
 
 > Note: scheduling relies on the system `shutdown.exe`; a reboot clears any pending schedule, so set it again afterwards.
+>
+> The scheduled target is persisted to `schedule.dat` next to the exe — the time digits turn **red** with a live countdown, and reopening the app restores the pending schedule.
 
 ## Build from Source
 
